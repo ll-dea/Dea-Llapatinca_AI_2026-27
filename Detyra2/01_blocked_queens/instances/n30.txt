@@ -1,0 +1,18 @@
+% N=30, density=0.15, seed=1
+num(1). num(2). num(3). num(4). num(5). num(6). num(7). num(8). num(9). num(10). num(11). num(12). num(13). num(14). num(15). num(16). num(17). num(18). num(19). num(20). num(21). num(22). num(23). num(24). num(25). num(26). num(27). num(28). num(29). num(30).
+block(1,1). block(1,9). block(1,10). block(1,14). block(1,20). block(1,21). block(1,27). block(2,6).
+block(2,13). block(2,27). block(3,12). block(3,13). block(4,2). block(4,11). block(4,23). block(5,4).
+block(5,5). block(5,6). block(5,9). block(5,12). block(5,21). block(5,25). block(6,1). block(6,2).
+block(6,3). block(6,19). block(6,30). block(7,2). block(7,17). block(7,24). block(8,11). block(8,25).
+block(8,27). block(8,28). block(8,29). block(9,9). block(9,18). block(9,20). block(9,21). block(9,23).
+block(9,27). block(10,1). block(10,9). block(10,11). block(10,12). block(10,18). block(10,22). block(11,3).
+block(11,22). block(11,24). block(11,26). block(11,27). block(12,6). block(12,13). block(12,18). block(12,20).
+block(13,4). block(13,14). block(13,18). block(13,20). block(13,21). block(13,28). block(14,15). block(14,16).
+block(15,8). block(15,15). block(15,22). block(16,5). block(16,8). block(16,11). block(16,15). block(16,18).
+block(17,9). block(17,11). block(17,17). block(17,24). block(18,5). block(18,22). block(19,24). block(19,30).
+block(20,11). block(21,3). block(21,20). block(21,21). block(21,29). block(22,2). block(22,4). block(22,8).
+block(22,15). block(22,17). block(23,2). block(23,14). block(23,15). block(23,17). block(23,19). block(23,23).
+block(23,24). block(23,26). block(23,28). block(23,29). block(23,30). block(24,11). block(24,18). block(25,5).
+block(25,6). block(25,11). block(25,14). block(25,18). block(25,20). block(25,22). block(25,23). block(25,27).
+block(26,10). block(26,24). block(26,27). block(27,7). block(27,11). block(27,21). block(28,6). block(28,13).
+block(28,14). block(28,17). block(28,21). block(28,22). block(28,27). block(29,24). block(29,30). block(30,1).
