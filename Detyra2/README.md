@@ -11,16 +11,16 @@ Four problems, each solved with the technique the assignment asks for. The secti
    - 1.3 An admissible heuristic based on the results of 1.2 (*Propozoni një "admissible" heuristic duke u bazuar në rezultatet e ofruara nga #2*)
 2. SAT problem – the SAT formula for seating 100 guests (*Të definohet SAT formula*)
 3. Killer Sudoku with Constraint Programming (*Të zgjidhet problemi Killer Sudoku duke aplikuar Constraint Programming*)
-4. Torso Decompositions with metaheuristics (*Të zgjidhet problemi Torso Decompositions duke aplikuar algoritme metaheuristike*)
+4. Torso Decompositions with metaheuristics – simulated annealing, tabu search, neuroevolution and SMS-EMOA (*Të zgjidhet problemi Torso Decompositions duke aplikuar algoritme metaheuristike*)
 
-A\* and the local search are written by hand. The SAT formula is built by hand and given to a SAT solver (PySAT), the Killer Sudoku model is solved by a CP solver (OR-Tools CP-SAT).
+A\* and all metaheuristics of part 4 are written by hand (numpy only for the matrix operations). The SAT formula is built by hand and given to a SAT solver (PySAT), the Killer Sudoku model is solved by a CP solver (OR-Tools CP-SAT).
 
 ## How to run
 
 Python 3.10 or newer.
 
 ```
-pip install ortools python-sat
+pip install ortools python-sat numpy
 
 cd 01_blocked_queens
 python blocked_queens.py instances/example.txt                 # the example of the benchmark page
@@ -41,10 +41,11 @@ python killer_sudoku.py puzzles/hard.txt --cages --unique
 python generate.py medium my_puzzle.txt --seed 4
 
 cd ../04_torso_decompositions
-python search.py data/easy.gr --iterations 3000
-python search.py data/medium.gr --iterations 1000
-python search.py data/hard.gr --iterations 1000 --output hard.json
-python search.py data/easy.gr --iterations 3000 --hill-climbing
+python search.py data/easy.gr --iterations 1000                    # simulated annealing
+python search.py data/medium.gr --iterations 1000 --method hc       # hill climbing
+python search.py data/medium.gr --iterations 50 --method tabu       # tabu search
+python neuroevolution.py data/hard.gr --polish 1000                 # neuroevolution + simulated annealing
+python moea.py data/medium.gr --evaluations 2000 --output medium.json   # SMS-EMOA
 ```
 
 Every script has `--help`. Times below are from a fast desktop; on a laptop expect 2-4x more.
@@ -359,16 +360,25 @@ The challenge text does not give the reference point; (n, n) is the worst value 
 
 ### 4.2 Initial solutions
 
-Two greedy orderings are used as starting points:
+Three greedy orderings are used as starting points (`starting_solutions` in `search.py`):
 
 - **min-degree**: always eliminate a vertex that has the fewest neighbours left. This is the classic heuristic for elimination orderings; it aims at a small width for the whole graph (t = 0).
+- **min-fill**: among the 8 vertices with the smallest degree, eliminate the one whose elimination adds the fewest new edges (fill-in). The first run is deterministic, two more break ties at random; the best of the three is kept (`--fill-runs`).
 - **reverse BFS**: breadth-first search from a root, then the order is reversed, so the vertices far from the root come first. 30 random roots are tried and the best is kept.
 
 **Reordering.** After the fill-in every vertex has a parent: its first later neighbour. Any order in which every vertex still comes before its parent creates exactly the same edges and the same out-degrees. `reorder` uses this freedom: it rebuilds the permutation from the back and always takes the available vertex with the smallest out-degree. Small out-degrees end up at the back (in the torso), large ones at the front, and for a fixed fill-in this is the best possible front. Every solution, also every neighbour in the search, is put into this order before it is scored.
 
+| Graph | min-degree | min-fill | reverse BFS |
+|---|---:|---:|---:|
+| easy | 1 814 524 (width 20) | 1 814 622 (width 20) | **1 829 419** (width 16) |
+| medium | 1 601 757 (width 285) | 1 625 538 (width 279) | **1 633 484** (width 341) |
+| hard | 4 833 252 | **5 446 065** | 4 817 114 |
+
+(hypervolume of the whole front of one ordering, width = width for t = 0). Min-fill is the best start on hard by a large margin; reverse BFS is best on easy and medium.
+
 ### 4.3 Neighbourhood
 
-A neighbour is made by moving one vertex to another position (`neighbour`):
+A neighbour is made by moving one vertex to another position (`move`, `neighbour`):
 
 - 50 %: a vertex that decides the width for some t (a corner of the front) is moved to the very front,
 - 25 %: such a vertex is moved to a random earlier position,
@@ -396,58 +406,179 @@ return the best solution seen
 | What is a solution? | a permutation of the vertices (in the best order for its fill-in) |
 | What are the neighbours? | one vertex moved to another position |
 | What is the cost? | hypervolume of the whole front, n·n − Σ max(deg[t:]) |
-| Initial solution | min-degree and reverse BFS |
+| Initial solution | min-degree, min-fill and reverse BFS (one run from each) |
 | Initial temperature | T_start = n / 20 (a loss of n is one unit of width over the whole range of t) |
 | Cooling | geometric, T = r·T after every iteration, r chosen so that T ends at T_end = 1 |
 | Termination | fixed number of iterations |
 
-The search is run once from each of the two initial solutions. The points of both final fronts are put together and the best 20 are written as decision vectors (each point with the permutation it came from). With `--hill-climbing` the temperature is practically 0, so only moves that are not worse are accepted.
+The points of the three final fronts are put together and the best 20 are written as decision vectors (each point with the permutation it came from). `--method hc` (or `--hill-climbing`) sets the temperature practically to 0, so only moves that are not worse are accepted.
 
-### 4.5 Results
+### 4.5 Tabu search
 
-`python search.py data/<graph>.gr --iterations <it>` with seed 1, and the same with `--hill-climbing`. The numbers are hypervolumes of the whole front of one permutation (larger is better); "Initial" is already after reordering.
-
-| Graph | Iterations per start | Start | Initial | Simulated annealing | Hill climbing |
-|---|---:|---|---:|---:|---:|
-| easy | 3000 | min-degree | 1 814 524 | 1 814 745 | 1 814 534 |
-| | | reverse BFS | 1 829 419 | 1 829 419 | 1 829 419 |
-| medium | 1000 | min-degree | 1 601 757 | 1 604 117 | 1 604 393 |
-| | | reverse BFS | 1 637 451 | 1 640 988 | 1 641 486 |
-| hard | 1000 | min-degree | 4 833 252 | 5 357 969 | 5 331 916 |
-| | | reverse BFS | 4 942 071 | 5 061 706 | 5 068 824 |
-
-Final answer, the best 20 points of both fronts (the challenge score is the negative of this number):
-
-| Graph | n·n | Simulated annealing | Hill climbing | Share of n·n | Time (SA) |
-|---|---:|---:|---:|---:|---:|
-| easy | 1 841 449 | 1 829 419 | 1 829 419 | 99.4 % | 21 s |
-| medium | 1 957 201 | 1 667 314 | 1 667 843 | 85.2 % | 65 s |
-| hard | 5 885 476 | 5 347 080 | 5 321 653 | 90.9 % | 185 s |
-
-n·n is an upper bound that no solution can reach (it would need width 0 with the whole graph in the torso).
+`tabu_search` (`--method tabu`) follows the procedure of the lecture:
 
 ```
-$ python search.py data/easy.gr --iterations 3000
-data/easy.gr: 1357 vertices, 2280 edges, n*n = 1841449
-3000 iterations per start, simulated annealing, T from 67.85 to 1
-start           initial     final  width t=0  time s
-min-degree      1814524   1814745         20    10.0
-reverse BFS     1829419   1829419         16    10.9
+current = initial solution, best = current
+repeat for the given number of iterations:
+    look at K candidate moves of current (sampled with move())
+    take the best one that is not tabu – also if it is worse than current
+    a tabu move is allowed only if it gives a new best solution (aspiration criterion)
+    the moved vertex becomes tabu for the next `tenure` iterations
+    if the new current is better than best: best = current
+return best
+```
 
-best 17 points of both fronts (t, width):
-(0,16) (104,15) (209,14) (314,13) (418,12) (520,11) (619,10) (714,9) (804,8) (868,7) (924,6) (972,5) (1012,4) (1044,3) (1068,2) (1084,1) (1356,0)
-hypervolume = 1829419  (99.35% of n*n), challenge score = -1829419
+| Question from the lecture | Answer here |
+|---|---|
+| Neighbourhood | the whole neighbourhood has n·n moves, so K = 20 random moves are looked at per iteration (candidate list) |
+| Memory | recency-based: the vertex that was just moved may not be moved again for 10 iterations (`--tenure`) |
+| Aspiration | a tabu move is accepted if it is better than the best solution so far |
+| Termination | fixed number of iterations |
+
+Because every iteration evaluates K = 20 neighbours, 50 tabu iterations cost the same as 1000 iterations of simulated annealing; the results below use this equal budget.
+
+### 4.6 Neuroevolution
+
+This metaheuristic does not change the permutation directly. It evolves a small **neural network** that decides the order, and the weights of the network are found with an **evolutionary algorithm** (neuroevolution, `neuroevolution.py`). The idea is the same as in the best entries of the challenge leaderboard: search the space of ordering rules instead of the space of orderings.
+
+**Features.** For every vertex v, `features()` computes 9 numbers, each standardised to mean 0 and standard deviation 1:
+
+| Feature | Meaning |
+|---|---|
+| degree | number of neighbours |
+| neighbour degree | average degree of the neighbours |
+| core number | largest k so that v is in the k-core (vertices left after repeatedly removing vertices with degree < k) |
+| clustering | share of pairs of neighbours that are connected |
+| distance | BFS distance from a vertex at the border of the graph |
+| fiedler | value of v in the second eigenvector of the graph Laplacian (spectral position) |
+| min-degree rank | position of v in the min-degree ordering |
+| min-fill rank | position of v in the min-fill ordering |
+| reverse BFS rank | position of v in the best reverse BFS ordering |
+
+**Network.** `priority(v) = x·a + tanh(x·W1 + b1)·w2`: a linear part plus one hidden layer with 8 neurons, 97 weights in total. The vertices are eliminated in order of increasing priority, the ordering is reordered (4.2) and scored with the hypervolume. Ties are broken by vertex number, so a network always gives the same ordering.
+
+**Evolution strategy** (`evolve`), a (μ + λ) scheme:
+
+```
+population = [min-degree network, min-fill network, reverse BFS network, 17 random networks]
+repeat for G generations:
+    evaluate every network (hypervolume of its ordering, -1 if the width limit is broken)
+    parents = the 5 best (they also survive to the next generation)
+    15 children: uniform crossover of two random parents + Gaussian mutation N(0, sigma)
+    sigma = 0.97 * sigma
+```
+
+| Question from the lecture | Answer here |
+|---|---|
+| What is a solution? | the 97 weights of the network (the ordering is computed from them) |
+| How are new solutions made? | crossover of two parents and mutation of every weight |
+| What is the fitness? | hypervolume of the whole front of the ordering, as in 4.1 |
+| Initial population | three networks that reproduce the greedy orderings exactly (weight 1 on their rank feature, all other weights 0), the rest random N(0, 0.5) |
+| Selection | the 5 best of parents and children together (elitism, so the best never gets worse) |
+| Termination | fixed number of generations (default 40) |
+
+Seeding with the greedy orderings means the evolution can only get better than them. The fronts of all evaluated networks are collected.
+
+**Hybrid** (`--polish N`): the best ordering of the network is the starting solution of N iterations of simulated annealing (4.4). The two methods complement each other: the network finds a good overall structure ("which kind of vertex goes first"), simulated annealing then fixes single vertices. On hard the network improves the min-fill seed from 5 446 065 to 5 462 031, the following 1000 iterations of simulated annealing to 5 470 828.
+
+### 4.7 SMS-EMOA (multi-objective evolutionary algorithm)
+
+The problem has two objectives and is scored by hypervolume, so a multi-objective evolutionary algorithm that selects by hypervolume fits it directly. `moea.py` implements SMS-EMOA (Beume, Naujoks, Emmerich 2007), adapted to this problem:
+
+- An individual is a permutation. One permutation already gives a whole front, width(t) for every t, so the population is judged by the **union** of all fronts: at every t the best width of all individuals counts. Its hypervolume is n·n − Σ over t of min over individuals of width(t).
+- The **contribution** of an individual is the hypervolume that would be lost without it: the sum over the t where it alone has the best width of (second best width − its width).
+
+```
+population = min-degree, min-fill and 18 more min-fill / reverse BFS orderings
+repeat for E evaluations (steady state, one child per step):
+    choose parents by binary tournament on the contribution
+    child = order crossover (OX) of two parents      (probability 0.5)
+          or one move (4.3) of one parent             (otherwise)
+    add the child, remove the individual with the smallest contribution
+    (on a tie the child is removed, so it has to add something to stay)
+return the best 20 points of all fronts that were accepted
+```
+
+**Order crossover (OX)**: a random slice of the first parent stays at its positions, the remaining vertices are filled in in the order of the second parent, so the child is again a permutation.
+
+NSGA-II would be the other standard choice. It ranks single (t, width) points by non-domination and crowding distance; here one permutation already gives all points, so selecting by hypervolume contribution (SMS-EMOA) is the better fit and optimises the score of the challenge directly.
+
+### 4.8 Results
+
+Every method was run with seed 1 and about the same number of evaluated orderings:
+
+| Method | Command | Evaluations | Time on hard |
+|---|---|---:|---:|
+| Simulated annealing | `python search.py data/<g>.gr --iterations 1000` | 3 × 1000 | 251 s |
+| Hill climbing | `python search.py data/<g>.gr --iterations 1000 --method hc` | 3 × 1000 | 234 s |
+| Tabu search | `python search.py data/<g>.gr --iterations 50 --method tabu` | 3 × 50 × 20 | 236 s |
+| Neuroevolution + SA | `python neuroevolution.py data/<g>.gr --polish 1000` | 620 + 1000 | 128 s |
+| SMS-EMOA | `python moea.py data/<g>.gr --evaluations 2000` | 2000 | 164 s |
+
+On easy every run takes about 10 s, on medium 50-100 s (fast desktop; on a laptop expect 2-4x more).
+
+Final answer, hypervolume of the best 20 points (larger is better; the challenge score is the negative of this number):
+
+| Method | easy | medium | hard |
+|---|---:|---:|---:|
+| best greedy start alone | 1 829 419 | 1 633 484 | 5 446 065 |
+| Simulated annealing | 1 829 419 | 1 672 129 | 5 444 961 |
+| Hill climbing | 1 829 419 | 1 672 151 | 5 444 831 |
+| Tabu search | 1 829 419 | 1 676 076 | 5 433 054 |
+| Neuroevolution + SA (hybrid) | 1 829 419 | 1 681 993 | **5 459 509** |
+| SMS-EMOA | 1 829 419 | **1 689 565** | 5 453 045 |
+| upper bound (4.9) | 1 841 446 | 1 956 441 | 5 754 421 |
+
+(The "best greedy start" row is the whole front of one ordering; the other rows combine several fronts, which is why on easy and medium they are above the start even where the search itself gained little.)
+
+Before min-fill was added, the best results were 1 672 290 on medium and 5 417 598 on hard (neuroevolution). With min-fill as a start and the new methods: medium **1 689 565** (+17 275), hard **5 459 509** (+41 911).
+
+Per start (hypervolume of one front after the search, same runs):
+
+| Graph | Start | Initial | SA | HC | Tabu |
+|---|---|---:|---:|---:|---:|
+| medium | min-degree | 1 601 757 | 1 603 877 | 1 605 291 | 1 604 069 |
+| | min-fill | 1 625 538 | 1 625 897 | 1 625 907 | 1 629 652 |
+| | reverse BFS | 1 633 484 | 1 635 725 | 1 635 745 | 1 635 640 |
+| hard | min-degree | 4 833 252 | 5 351 603 | 5 339 707 | 4 929 552 |
+| | min-fill | 5 446 065 | 5 456 059 | 5 457 549 | 5 449 416 |
+| | reverse BFS | 4 817 114 | 5 128 870 | 5 131 908 | 4 881 645 |
+
+```
+$ python moea.py data/medium.gr --evaluations 2000
+...
+evaluation  population HV  accepted
+         0        1673645         0
+       200        1677539         4
+      1000        1691495        61
+      2000        1692764       106
+
+population hypervolume 1673645 -> 1692764, time 80.9 s
+hypervolume = 1689565  (86.33% of n*n), challenge score = -1689565
 ```
 
 What the results show:
 
-- **Reordering** is cheap and never makes a solution worse. Without it the reverse BFS ordering of easy.gr has 1 828 680 and the min-degree ordering of hard.gr 4 799 652.
-- **easy** is sparse and tree-like. Reverse BFS is better than min-degree for every t (width 16 instead of 20 for the whole graph, and the width falls quickly when t grows). Moving single vertices does not improve this solution in 3000 iterations, with or without accepting worse moves: it is a local optimum of the neighbourhood. From the min-degree start hill climbing stops after +10, simulated annealing gets +221 (between +159 and +591 for seeds 1 to 7) because it can accept small losses first.
-- **medium**: both methods gain about 3000 per start. The two starts complement each other: min-degree gives the best point for t = 0 (width 285), reverse BFS the points for larger t. Together they give 1 667 314, the better single front only 1 640 988.
-- **hard**: here the search does most of the work, +525 000 from the min-degree start. The graph contains three cliques with 500, 400 and 300 vertices, and many of their vertices have no neighbour outside the clique. Such a vertex can be moved to the front without creating new edges, and every one that leaves the torso makes its clique in the torso smaller by one. The search finds these moves one after another; the final front starts with (0,499) (33,466) (66,433) (100,399).
-- **Simulated annealing against hill climbing**: with this number of iterations the two are close on medium and hard, the differences are of the size that also changes from seed to seed. Simulated annealing is clearly better where hill climbing gets stuck immediately (easy, min-degree start).
+- **Min-fill** is the most useful change. On hard it is better than everything we had before, even without any search (5 446 065 against 5 417 598 for the old best). On medium it gives the best width for t = 0 (279; tabu search from min-fill reaches 270).
+- **easy**: every method ends at 1 829 419, the reverse BFS ordering. It is 0.65 % below the upper bound, and no move of a single vertex improves it.
+- **medium**: the methods that work with several solutions are clearly best: SMS-EMOA (+17 000 over simulated annealing), then neuroevolution + SA. The three starts are good for different t (min-fill for small t, reverse BFS for large t), and the population methods combine these strengths.
+- **hard**: the hybrid neuroevolution + simulated annealing is best. Simulated annealing and hill climbing are close (the min-fill start is already very good). Tabu search is weaker here with the same budget: it spends 20 evaluations per step and makes only 50 steps from each start, while simulated annealing makes 1000 – on hard, where many small improving moves exist, more steps are worth more than a careful choice of each step.
+- **Simulated annealing against hill climbing**: almost the same on all graphs. Accepting worse moves only helps where the search gets stuck immediately (easy, min-degree start: +224 against +10).
+- **The 20-point limit** costs something: the population of SMS-EMOA covers 5 470 216 on hard, but the best 20 points of it only 5 453 045.
 
-`--output file.json` writes the decision vectors in the submission format of the challenge.
+### 4.9 Upper bound
+
+To know how far the results are from the optimum, the hypervolume is bounded from above. The width of an ordering for t = 0 is at least the treewidth tw(G) of the graph, and leaving t vertices out of the torso lowers the treewidth by at most t, so width(t) ≥ tw(G) − t. Treewidth is NP-hard to compute, but the degeneracy L (the largest core number) is a lower bound for it. The best possible front is then (t, max(L − t, 0)), and the best 20 points of it give the upper bound:
+
+| Graph | n·n | L | Upper bound | Best result | Gap |
+|---|---:|---:|---:|---:|---:|
+| easy | 1 841 449 | 2 | 1 841 446 | 1 829 419 | 0.65 % |
+| medium | 1 957 201 | 38 | 1 956 441 | 1 689 565 | 13.6 % |
+| hard | 5 885 476 | 499 | 5 754 421 | 5 459 509 | 5.1 % |
+
+On hard the graph contains a clique of 500 vertices, so tw ≥ 499 is tight and the gap of 5.1 % is real room for improvement. On medium the bound is weak (L = 38, while every ordering found has a width of 270 or more for t = 0), so most of the 13.6 % is probably the bound and not the solution.
+
+`--output file.json` writes the decision vectors in the submission format of the challenge (all three programs).
 
 ## Files
 
@@ -468,7 +599,10 @@ What the results show:
     puzzles/              Wikipedia example and three generated puzzles
 04_torso_decompositions/
     torso.py              graph, fill-in, front, hypervolume, submission file
-    search.py             initial solutions, reordering, simulated annealing
+    search.py             initial solutions (min-degree, min-fill, reverse BFS), reordering,
+                          simulated annealing, hill climbing, tabu search
+    neuroevolution.py     vertex features, neural network, evolution strategy, hybrid with SA
+    moea.py               SMS-EMOA: hypervolume contribution, order crossover
     data/                 the three graphs of the challenge and the small example
 requirements.txt
 ```
@@ -482,4 +616,8 @@ requirements.txt
 - PySAT, https://pysathq.github.io – OR-Tools CP-SAT, https://developers.google.com/optimization/cp
 - Killer Sudoku rules: https://sudoku.com/killer and https://en.wikipedia.org/wiki/Killer_sudoku
 - Torso Decompositions: https://optimise.esa.int/challenge/spoc-3-torso-decompositions/About and https://github.com/esa/SpOC3 (problem text and the graphs in `data/`, GPL-3.0).
-- Z. Michalewicz, D. Fogel: *How to Solve It: Modern Heuristics* (simulated annealing).
+- Z. Michalewicz, D. Fogel: *How to Solve It: Modern Heuristics* (simulated annealing, evolutionary algorithms).
+- N. Beume, B. Naujoks, M. Emmerich: *SMS-EMOA: Multiobjective selection based on dominated hypervolume*, European Journal of Operational Research 181(3), 2007.
+- K. Deb et al.: *A fast and elitist multiobjective genetic algorithm: NSGA-II*, IEEE Transactions on Evolutionary Computation 6(2), 2002.
+- F. Glover: *Tabu Search – Part I*, ORSA Journal on Computing 1(3), 1989.
+- K. O. Stanley, J. Clune, J. Lehman, R. Miikkulainen: *Designing neural networks through neuroevolution*, Nature Machine Intelligence 1, 2019.
